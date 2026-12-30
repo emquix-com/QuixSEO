@@ -11,6 +11,12 @@ import {
 import type { EntryConfig, Settings } from "../domain/validation.js";
 import { bodyOf, entryConfig, settings, storage, titleOf } from "./context.js";
 export interface AuditRecord {
+  sortTitle?: string;
+  sortScore?: number;
+  priority?: number;
+  attention?: boolean;
+  partial?: boolean;
+  altGap?: boolean;
   job: string;
   collection: string;
   contentId: string;
@@ -27,6 +33,9 @@ export interface AuditRecord {
   incoming: number | null;
 }
 export interface AuditJob {
+  // Absent on older reviews. Never treat missing index data as zero findings.
+  missingAltImages?: number;
+  missingAltEntries?: number;
   modelVersion?: 2;
   incompleteAnalyses?: number;
   linkCoverageIncomplete?: boolean;
@@ -85,6 +94,8 @@ export async function startAudit(
     );
   const job: AuditJob = {
     modelVersion: 2,
+    missingAltImages: 0,
+    missingAltEntries: 0,
     incompleteAnalyses: 0,
     linkCoverageIncomplete: false,
     id: crypto.randomUUID(),
@@ -332,6 +343,23 @@ export async function stepAudit(
           r.analysis.checks.filter(
             (c) => c.status === "problem" || c.status === "improve",
           ).length;
+        // Materialize the sort keys only during assessment, after duplicates and edges are known.
+        r.sortTitle = r.title.toLowerCase().slice(0, 200);
+        r.sortScore = r.analysis.score ?? 101;
+        r.attention = issueCount > 0;
+        r.partial = r.analysis.assessment.unavailable > 0;
+        r.altGap = r.analysis.missingAlt > 0;
+        r.priority =
+          (r.analysis.checks.some((c) => c.status === "problem") ? 0 : 200) +
+          r.sortScore;
+        if (
+          r.altGap &&
+          job.missingAltImages !== undefined &&
+          job.missingAltEntries !== undefined
+        ) {
+          job.missingAltImages += r.analysis.missingAlt;
+          job.missingAltEntries++;
+        }
         count.issues += issueCount;
         if (issueCount) job.attention = (job.attention ?? 0) + 1;
         if (r.analysis.score !== null) {

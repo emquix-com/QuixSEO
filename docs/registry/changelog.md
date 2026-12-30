@@ -1,3 +1,9 @@
+## 0.0.4 — 30 December 2026
+
+- Added site review statistics, score comparisons and a prioritized list of fixes with direct editor links.
+- New completed audits support site-wide filtering and sorting, a missing alt text report and copyable CSV batches.
+- Added the EmQuix banner and updated development dependencies.
+
 ## 0.0.3 — 13 November 2026
 
 - Added reviewed CSV redirect imports with resumable batches, native path patterns, and all six redirect status codes.

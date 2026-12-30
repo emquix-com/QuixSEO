@@ -2,6 +2,7 @@ import type { PluginContext } from "emdash/plugin";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AuditJob,
+  type AuditRecord,
   auditCron,
   cancelAudit,
   resumeAudit,
@@ -11,7 +12,9 @@ import {
 } from "../../src/services/audit.js";
 import {
   auditBlocks,
+  csvReport,
   reportsView,
+  reviewDashboard,
   suggestionsView,
 } from "../../src/ui/audits.js";
 
@@ -364,12 +367,12 @@ it("distinguishes completed coverage from running, cancelled and failed audits",
     expect(text).not.toContain("Findings are provisional");
   }
   const single = JSON.stringify(await reportsView(f.ctx, job.id));
-  expect(single).not.toContain("Apply page options");
+  expect(single).not.toContain("Apply filters");
   expect(single).not.toContain('"page_action_id":"findings-page"');
   const multi = fixture(2);
   const multiJob = await startAudit(multi.ctx, "admin");
   expect(JSON.stringify(await reportsView(multi.ctx, multiJob.id))).toContain(
-    "Apply page options",
+    "Apply filters",
   );
 });
 
@@ -405,4 +408,47 @@ it("distinguishes already linked topical candidates from no overlap", async () =
   expect(JSON.stringify(await suggestionsView(f.ctx, source.id))).toContain(
     "No sufficiently relevant",
   );
+});
+
+it("escapes quotes and neutralizes spreadsheet formulas in export batches", async () => {
+  const f = fixture(0);
+  await startAudit(f.ctx, "admin");
+  const record = (await f.storage.reports.query()).items[0]
+    ?.data as unknown as AuditRecord;
+  const csv = csvReport(
+    [{ ...record, title: ' =SUM(1,2)"', url: "@link" }],
+    false,
+  );
+  expect(csv).toContain("' =SUM(1,2)");
+  expect(csv).toContain("'@link");
+  expect(csv).toContain('"""');
+  expect(csv).not.toContain("Title,URL");
+});
+it("compares only completed reviews with matching settings and coverage", async () => {
+  const f = fixture(0);
+  const job = await startAudit(f.ctx, "admin");
+  const baseline = {
+    ...job,
+    phase: "complete" as const,
+    scoreTotal: 60,
+    scored: 1,
+    incompleteAnalyses: 0,
+  };
+  const ctx = {
+    storage: { jobs: { query: async () => ({ items: [{ data: baseline }] }) } },
+  } as unknown as PluginContext;
+  const current = { ...baseline, missingAltEntries: undefined, scoreTotal: 75 };
+  expect(JSON.stringify(await reviewDashboard(ctx, current))).toContain(
+    "+15 points",
+  );
+  expect(
+    JSON.stringify(
+      await reviewDashboard(ctx, { ...current, incompleteAnalyses: 1 }),
+    ),
+  ).not.toContain("+15 points");
+  expect(
+    JSON.stringify(
+      await reviewDashboard(ctx, { ...current, modelVersion: undefined }),
+    ),
+  ).not.toContain("+15 points");
 });

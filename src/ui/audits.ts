@@ -188,21 +188,238 @@ export function findingBlocks(r: AuditRecord): Block[] {
     },
   ];
 }
+function average(job: AuditJob) {
+  return job.phase === "complete" && job.scored
+    ? Math.round(job.scoreTotal / job.scored)
+    : null;
+}
+function recommendation(r: AuditRecord): string {
+  const fix = r.analysis.checks.find((c) => c.status === "problem");
+  return (
+    fix?.message ??
+    r.issues[0] ??
+    r.analysis.checks.find((c) => c.status === "improve")?.message ??
+    "No action flagged"
+  );
+}
+function indexed(job: AuditJob) {
+  return job.phase === "complete" && job.missingAltEntries !== undefined;
+}
+export async function reviewDashboard(
+  ctx: PluginContext,
+  job: AuditJob,
+): Promise<Block[]> {
+  const blocks = auditBlocks(job);
+  if (job.phase !== "complete") return blocks;
+  const score = average(job);
+  const recent = await storage<AuditJob>(ctx, "jobs").query({
+    where: { createdAt: { lt: job.createdAt } },
+    orderBy: { createdAt: "desc" },
+    limit: 10,
+  });
+  const previous = recent.items
+    .map((x) => x.data)
+    .find(
+      (j) =>
+        j.phase === "complete" &&
+        j.modelVersion === job.modelVersion &&
+        !j.incompleteAnalyses &&
+        average(j) !== null &&
+        JSON.stringify(j.settings) === JSON.stringify(job.settings) &&
+        JSON.stringify(j.collections) === JSON.stringify(job.collections),
+    );
+  const baseline = previous ? average(previous) : null;
+  const compare =
+    score !== null && baseline !== null && !job.incompleteAnalyses;
+  const top: Block[] = [
+    {
+      type: "stats",
+      items: [
+        {
+          label: "Average score",
+          value: score === null ? "N/A" : `${score}/100`,
+          description: job.incompleteAnalyses
+            ? "Partial coverage"
+            : compare
+              ? (score - baseline > 0 ? "+" : "") +
+                (score - baseline) +
+                " points vs " +
+                previous?.createdAt.slice(0, 10)
+              : "Published content",
+        },
+        { label: "Entries reviewed", value: job.assessed },
+        { label: "Need attention", value: job.attention ?? "N/A" },
+        {
+          label: "Missing alt text",
+          value: job.missingAltImages ?? "N/A",
+          description: "Observed images",
+        },
+      ],
+    },
+  ];
+  if (compare && previous)
+    top.push(
+      context(
+        "Compared with " +
+          previous.createdAt +
+          " (" +
+          previous.scored +
+          " scored entries). The set of pages may differ.",
+      ),
+    );
+  if (indexed(job)) {
+    const page = await storage<AuditRecord>(ctx, "reports").query({
+      where: { job: job.id, attention: true },
+      orderBy: { priority: "asc" },
+      limit: 5,
+    });
+    if (page.items.length)
+      top.push(
+        header("Recommended fixes"),
+        context(
+          "Fixes first, then reviews. Lower scores come first in each group.",
+        ),
+        {
+          type: "table",
+          page_action_id: "recommended",
+          columns: [
+            { key: "title", label: "Entry" },
+            { key: "next", label: "Next action" },
+            { key: "edit", label: "Editor", format: "element" },
+          ],
+          rows: page.items.map(({ data: r }) => ({
+            title: r.title,
+            next: recommendation(r),
+            edit: editLink(r.collection, r.contentId, r.locale),
+          })),
+        },
+      );
+    top.push(
+      actions(
+        button(
+          "audit-alt",
+          `Review missing alt text (${job.missingAltEntries} entries)`,
+          job.id,
+        ),
+        button("reports-csv", "Export audit CSV", { id: job.id }),
+      ),
+    );
+  } else
+    top.push(
+      context(
+        "Start a new review to enable site-wide filters, recommendations and image counts.",
+      ),
+    );
+  blocks.splice(2, 0, ...top);
+  return blocks;
+}
+
+function csvCell(value: unknown) {
+  const text = String(value ?? "").replace(/[\x00-\x1f]/g, " ");
+  return (
+    '"' +
+    (/^[\s\uFEFF]*[=+@\-＝＋＠－]/u.test(text) ? "'" : "") +
+    text.replaceAll('"', '""') +
+    '"'
+  );
+}
+export function csvReport(records: AuditRecord[], includeHeader = true) {
+  const lines = includeHeader
+    ? [
+        "Title,URL,Collection,Locale,Score,Fix,Review,Unavailable,Missing alt,Next action",
+      ]
+    : [];
+  for (const r of records) {
+    const s = summary(r);
+    lines.push(
+      [
+        r.title,
+        r.url,
+        r.collection,
+        r.locale,
+        r.analysis.score,
+        s.fix,
+        s.review,
+        s.unavailable,
+        r.analysis.missingAlt,
+        recommendation(r),
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  return lines.join("\r\n");
+}
 export async function reportsView(
   ctx: PluginContext,
   id: string,
   cursor?: string,
   filter = "all",
   sort = "lowest-score",
+  csv = false,
 ): Promise<Block[]> {
   const job = await storage<AuditJob>(ctx, "jobs").get(id);
   if (!job) throw new Error("Audit not found");
+  const global = indexed(job);
+  if (!global && (filter !== "all" || csv))
+    throw new Error("Complete a new review to use global filters or CSV.");
+  const where = {
+    job: id,
+    ...(filter === "needs-attention"
+      ? { attention: true }
+      : filter === "unavailable"
+        ? { partial: true }
+        : filter === "missing-alt"
+          ? { altGap: true }
+          : {}),
+  };
+  const key =
+    sort === "title"
+      ? "sortTitle"
+      : sort === "priority"
+        ? "priority"
+        : "sortScore";
   const page = await storage<AuditRecord>(ctx, "reports").query({
-    where: { job: id },
-    limit: 10,
+    where,
+    ...(global ? { orderBy: { [key]: "asc" as const } } : {}),
+    limit: csv ? 25 : 10,
     cursor,
   });
-  if (!cursor && !page.hasMore && page.items.length === 1 && page.items[0]) {
+  const rows = page.items;
+  if (csv)
+    return [
+      header("Audit CSV"),
+      context(
+        "Copy this batch to a UTF-8 .csv file. Append later batches on a new line. Only the first batch includes headings. Formula-like values are prefixed with an apostrophe.",
+      ),
+      {
+        type: "code",
+        code: csvReport(
+          rows.map((x) => x.data),
+          !cursor,
+        ),
+      },
+      actions(
+        ...(page.hasMore
+          ? [
+              button("reports-csv", "Next CSV batch", {
+                id,
+                filter,
+                sort,
+                cursor: page.cursor,
+              }),
+            ]
+          : []),
+        button("audit-results", "Back to audit results", id),
+      ),
+    ];
+  if (
+    !cursor &&
+    filter === "all" &&
+    !page.hasMore &&
+    page.items.length === 1 &&
+    page.items[0]
+  ) {
     const record = page.items[0].data;
     return [
       header("SEO audit results"),
@@ -212,18 +429,6 @@ export async function reportsView(
       ...findingBlocks(record),
     ];
   }
-  const rows = page.items.filter(
-    ({ data: r }) =>
-      filter === "all" ||
-      (filter === "needs-attention"
-        ? summary(r).fix + summary(r).review > 0
-        : summary(r).unavailable > 0),
-  );
-  rows.sort((a, b) =>
-    sort === "title"
-      ? a.data.title.localeCompare(b.data.title)
-      : (a.data.analysis.score ?? 101) - (b.data.analysis.score ?? 101),
-  );
   return [
     header("SEO audit results"),
     actions(button("audit-status", "Back to audit", id)),
@@ -231,23 +436,39 @@ export async function reportsView(
     context(
       `${job.processed} entries scanned · ${job.assessed} assessed. ${job.phase === "complete" ? "Completed audit snapshot." : "Partial findings; this audit has not completed."}`,
     ),
-    {
-      ...form(`reports-filter:${id}`, "Apply page options", [
-        select(
-          "filter",
-          "Show on this page",
-          ["all", "needs-attention", "unavailable"],
-          filter,
-        ),
-        select("sort", "Order this page", ["lowest-score", "title"], sort),
-      ]),
-      // Forms have no hidden fields or submit value in Block Kit. Carry the
-      // page context in block_id while keeping the action ID short and stable.
-      block_id: `reports-page:${JSON.stringify({ id, cursor, filter, sort })}`,
-    },
-    context(
-      "Filters and ordering apply to this page of up to 10 entries. Continue through pages to review the entire audit.",
-    ),
+    ...(global
+      ? [
+          {
+            ...form(`reports-filter:${id}`, "Apply filters", [
+              select(
+                "filter",
+                "Show across this review",
+                ["all", "needs-attention", "unavailable", "missing-alt"],
+                filter,
+              ),
+              select(
+                "sort",
+                "Order results",
+                ["lowest-score", "title", "priority"],
+                sort,
+              ),
+            ]),
+            block_id: `reports-page:${JSON.stringify({ id, filter, sort })}`,
+          },
+          actions(
+            button("reports-csv", "Export matching CSV", { id, filter, sort }),
+          ),
+          context(
+            filter === "missing-alt"
+              ? "Images without alt text in inspected content. Explicitly decorative images are excluded."
+              : "Filters and ordering cover this entire review. Applying options starts on page one.",
+          ),
+        ]
+      : [
+          context(
+            "Showing stored entries in scan order. Finish a new review for indexed reporting.",
+          ),
+        ]),
     {
       type: "table",
       page_action_id: "findings-page",
@@ -255,6 +476,8 @@ export async function reportsView(
         { key: "title", label: "Article" },
         { key: "score", label: "SEO score" },
         { key: "attention", label: "Findings" },
+        { key: "images", label: "Missing alt" },
+        { key: "edit", label: "Editor", format: "element" },
         { key: "open", label: "Details", format: "element" },
       ],
       rows: rows.map(({ id: recordId, data: r }) => ({
@@ -264,10 +487,12 @@ export async function reportsView(
             ? "Not scored"
             : `${r.analysis.score}/100${summary(r).unavailable ? " · partial" : ""}`,
         attention: `${summary(r).fix} Fix · ${summary(r).review} Review · ${summary(r).unavailable} unavailable`,
+        images: r.analysis.missingAlt,
+        edit: editLink(r.collection, r.contentId, r.locale),
         open: button("audit-entry", "View findings", recordId),
       })),
       empty_text: job.processed
-        ? "No matching entries on this page. Try another filter or the next page."
+        ? "No matching entries. Try another filter."
         : "No published entries have been analyzed. Check collection settings or refresh audit progress.",
     },
     ...(page.hasMore
@@ -372,12 +597,19 @@ export async function auditHistory(
         { key: "date", label: "Started" },
         { key: "status", label: "Status" },
         { key: "entries", label: "Entries scanned" },
+        { key: "average", label: "Average score" },
+        { key: "attention", label: "Need attention" },
         { key: "open", label: "Results", format: "element" },
       ],
       rows: page.items.map(({ data: j }) => ({
         date: j.createdAt,
         status: auditStatus(j),
         entries: j.processed,
+        average:
+          average(j) === null
+            ? "N/A"
+            : `${average(j)}/100${j.incompleteAnalyses ? " (partial)" : ""}`,
+        attention: j.attention ?? "N/A",
         open: button("audit-results", "View audit results", j.id),
       })),
       empty_text: "No previous audits",

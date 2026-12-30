@@ -1,12 +1,14 @@
 # QuixSEO
 
+![QuixSEO](https://raw.githubusercontent.com/emquix-com/QuixSEO/main/media/banner.webp)
+
 **Complete SEO Toolkit for EmDash** · [EmQuix](https://emquix.com) · MIT
 
 QuixSEO adds original editorial SEO guidance, readability checks, structured data,
 and reviewed site management to EmDash. It is free, with no accounts, advertising,
 paid features or AI dependency.
 
-**Version: 0.0.3.** Install QuixSEO from the [EmDash registry](https://plugins.emdashcms.com/plugins/@emquix.com/quixseo).
+**Version: 0.0.4.** Install QuixSEO from the [EmDash registry](https://plugins.emdashcms.com/plugins/@emquix.com/quixseo).
 The tested production target is **Linux, Node 24 and EmDash 1.4.0**, using the
 official Node/workerd sandbox. A packaged 0.0.2 build passed production browser
 workflows and restart checks. Fresh public-registry installation remains a

@@ -906,7 +906,17 @@ it.each([
   }
   for (let n = 1; n < count; n++)
     await host.fixtures.content("posts", {
-      data: { title: `Garden ${n}`, body: [h2] },
+      data: {
+        title: `Garden ${n}`,
+        body:
+          n === 79
+            ? [
+                h2,
+                { _type: "image", _key: "alt-gap", alt: "" },
+                { _type: "image", _key: "decorative", decorative: true },
+              ]
+            : [h2],
+      },
       slug: `garden-${n}`,
       status: "published",
     });
@@ -946,6 +956,7 @@ it.each([
   expect(JSON.stringify(results)).toContain("SEO audit results");
   expect(JSON.stringify(results)).toContain("Back to audit");
   if (count === 80) {
+    const firstPage = results;
     for (let page = 1; page < 4; page++) {
       const next = results.blocks
         .flatMap((b) => (b.type === "actions" ? b.elements : []))
@@ -962,7 +973,7 @@ it.each([
       if (table?.type !== "table") throw new Error("Missing audit table");
       return table.rows.map((row) => String(row.title));
     };
-    const before = titles(results);
+    const before = titles(firstPage);
     const form = results.blocks.find((b) => b.type === "form");
     if (form?.type !== "form") throw new Error("Missing page options");
     const sorted = await host.admin.submit(
@@ -973,7 +984,9 @@ it.each([
     );
     noError(sorted);
     expect(titles(sorted)).toEqual(
-      [...before].sort((a, b) => a.localeCompare(b)),
+      Array.from({ length: 79 }, (_, i) => `Garden ${i + 1}`)
+        .sort()
+        .slice(0, 10),
     );
     const reapplied = await host.admin.submit(
       "/dashboard",
@@ -994,8 +1007,28 @@ it.each([
       value: next.value,
     });
     noError(advanced);
-    expect(titles(advanced).every((title) => !before.includes(title))).toBe(
-      true,
+    expect(
+      titles(advanced).every((title) => !titles(sorted).includes(title)),
+    ).toBe(true);
+
+    const dashboard = await host.admin.loadPage("/dashboard", { user: admin });
+    noError(dashboard);
+    expect(JSON.stringify(dashboard)).toContain("Recommended fixes");
+    expect(job.missingAltImages).toBe(1);
+    expect(job.missingAltEntries).toBe(1);
+    const alt = await host.admin.act("/dashboard", "audit-alt", {
+      value: job.id,
+      user: admin,
+    });
+    noError(alt);
+    expect(titles(alt)).toEqual(["Garden 79"]);
+    const exported = await host.admin.act("/dashboard", "reports-csv", {
+      value: { id: job.id, filter: "missing-alt" },
+      user: admin,
+    });
+    noError(exported);
+    expect(exported.blocks.find((b) => b.type === "code")?.code).toContain(
+      "Garden 79",
     );
     const mismatched = await host.admin.submit(
       "/dashboard",

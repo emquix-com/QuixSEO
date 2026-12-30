@@ -37,10 +37,10 @@ import {
   prepareRedirectImport,
 } from "../services/redirect-import.js";
 import {
-  auditBlocks,
   auditHistory,
   findingBlocks,
   reportsView,
+  reviewDashboard,
   suggestionsView,
 } from "./audits.js";
 import {
@@ -401,15 +401,22 @@ async function renderAdmin(
     await storage(ctx, "settings").put("site", s);
     return response(await settingsView(ctx), "QuixSEO settings saved");
   }
-  if (a === "audit-start") blocks = auditBlocks(await startAudit(ctx, actorId));
+  if (a === "audit-start")
+    blocks = await reviewDashboard(ctx, await startAudit(ctx, actorId));
   else if (a === "audit-next" || a === "audit-resume")
-    blocks = auditBlocks(await resumeAudit(ctx, uuid.parse(i.value)));
+    blocks = await reviewDashboard(
+      ctx,
+      await resumeAudit(ctx, uuid.parse(i.value)),
+    );
   else if (a === "audit-cancel")
-    blocks = auditBlocks(await cancelAudit(ctx, uuid.parse(i.value)));
+    blocks = await reviewDashboard(
+      ctx,
+      await cancelAudit(ctx, uuid.parse(i.value)),
+    );
   else if (a === "audit-status") {
     const job = await storage<AuditJob>(ctx, "jobs").get(uuid.parse(i.value));
     if (!job) throw new Error("Audit not found");
-    blocks = auditBlocks(job);
+    blocks = await reviewDashboard(ctx, job);
   } else if (a === "audit-results")
     blocks = await reportsView(ctx, uuid.parse(i.value));
   else if (a?.startsWith("reports-filter:")) {
@@ -429,23 +436,43 @@ async function renderAdmin(
     blocks = await reportsView(
       ctx,
       id,
-      page?.cursor,
-      z.enum(["all", "needs-attention", "unavailable"]).parse(v.filter),
-      z.enum(["lowest-score", "title"]).parse(v.sort),
+      undefined,
+      z
+        .enum(["all", "needs-attention", "unavailable", "missing-alt"])
+        .parse(v.filter),
+      z.enum(["lowest-score", "title", "priority"]).parse(v.sort),
     );
-  } else if (a === "reports-next") {
+  } else if (a === "audit-alt") {
+    blocks = await reportsView(
+      ctx,
+      uuid.parse(i.value),
+      undefined,
+      "missing-alt",
+      "title",
+    );
+  } else if (a === "reports-next" || a === "reports-csv") {
     const p = z
       .object({
         id: uuid,
-        cursor: z.string().check(z.maxLength(4096)),
+        cursor: z.optional(z.string().check(z.maxLength(4096))),
         filter: z._default(
-          z.enum(["all", "needs-attention", "unavailable"]),
+          z.enum(["all", "needs-attention", "unavailable", "missing-alt"]),
           "all",
         ),
-        sort: z._default(z.enum(["lowest-score", "title"]), "lowest-score"),
+        sort: z._default(
+          z.enum(["lowest-score", "title", "priority"]),
+          "lowest-score",
+        ),
       })
       .parse(i.value);
-    blocks = await reportsView(ctx, p.id, p.cursor, p.filter, p.sort);
+    blocks = await reportsView(
+      ctx,
+      p.id,
+      p.cursor,
+      p.filter,
+      p.sort,
+      a === "reports-csv",
+    );
   } else if (a === "audit-entry") {
     const r = await storage<AuditRecord>(ctx, "reports").get(
       z.string().check(z.maxLength(300)).parse(i.value),
@@ -696,7 +723,7 @@ async function renderAdmin(
             button("audit-history", "Previous site reviews"),
           ),
           ...(latest.items[0]
-            ? auditBlocks(latest.items[0].data)
+            ? await reviewDashboard(ctx, latest.items[0].data)
             : [
                 {
                   type: "empty" as const,

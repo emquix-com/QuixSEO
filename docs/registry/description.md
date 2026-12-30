@@ -7,6 +7,7 @@ QuixSEO by EmQuix helps you review content, improve search appearance and manage
 - Analyze saved content and explicitly check unsaved editor changes, with SEO and readability guidance, focus keyphrases and search previews.
 - Save cornerstone flags, additional robots directives, Open Graph and X overrides, and validated structured data.
 - Run published-content audits with automatic progress when the host scheduler is configured. Review duplicate SEO metadata, link counts and potential orphaned pages.
+- Compare scores across compatible reviews, jump to priority fixes and find images missing alt text. Filter and sort a completed review across all pages, then copy matching CSV rows in batches of 25.
 - Find related internal-link opportunities, review plugin-owned bulk changes and roll back eligible changes.
 - Manage exact-path redirects and preview mapped Yoast/Rank Math imports.
 - Optionally generate llms.txt content, with preview, download and a documented host route.

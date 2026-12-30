@@ -94,8 +94,7 @@ large editorial changes. Audits always examine published content.
 
 **View audit results** opens **SEO audit results**, with visible article scores
 and Fix / Review / unavailable counts before opening details. A single-result
-audit shows findings directly, without a duplicate table or page filters. Results use pages of ten; the explicit
-filter and ordering controls apply to that page, not the whole database. Older
+audit shows findings directly, without a duplicate table or page filters. New completed reviews filter and sort all results before displaying ten entries per page. Older
 snapshots remain under **Previous site reviews**. Findings use a table, with
 entry identifiers under **Advanced details** and a contextual **Back to audit**.
 
@@ -143,3 +142,11 @@ rollback remain unchanged. Badge labels remain Passed / Review / Fix / N/A.
 
 See [editor save integration](editor-save-integration.md) for the one-click save
 workflow, data preservation, inspected APIs and upstream feature-request draft.
+
+## Reporting in 0.0.4
+
+Complete a new site review to use indexed filters, priority order and the missing alt text report. Older results stay readable. Counts concern observed images and exclude explicitly decorative images. A partial review cannot establish that all images have descriptions.
+
+The overview shows five recommendations at most. Fixes precede reviews, then lower scores come first. Review history shows averages. The overview compares against a completed review among the previous ten with matching settings, collections and model, only when both have full coverage. The set of entries may change.
+
+Export matching CSV starts with the first matching entry. Copy batches of up to 25 rows into a UTF-8 CSV file, adding a newline between batches. Only the first has headings. Formula-like values are prefixed with an apostrophe. No public download endpoint or network permissions are needed.
